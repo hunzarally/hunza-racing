@@ -1,0 +1,25 @@
+name: Extract game files
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract archive
+        run: |
+          mkdir -p /tmp/game
+          unzip -o hunza-racing-master.zip -d /tmp/game
+          count=$(find /tmp/game -mindepth 1 -maxdepth 1 | wc -l)
+          first=$(find /tmp/game -mindepth 1 -maxdepth 1 | head -n 1)
+          if [ "$count" -eq 1 ] && [ -d "$first" ]; then src="$first"; else src=/tmp/game; fi
+          cp -a "$src"/. .
+          ls -la
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Extract hunza racing files"
+          git push

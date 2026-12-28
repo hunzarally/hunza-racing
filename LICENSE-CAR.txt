@@ -1,0 +1,5 @@
+Car model: public/car.glb
+"Realistic Modern Car" via Mint (mint.gg)
+Licence: CC0 1.0 Universal (public domain) — free for personal and
+commercial use, modification and redistribution, no attribution required.
+Source page: https://mint.gg/free-realistic-3d-car-models

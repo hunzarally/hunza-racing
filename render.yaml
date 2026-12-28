@@ -1,0 +1,20 @@
+# Render Blueprint: free web service + Postgres for persistent coins/leaderboard.
+# NOTE: Render free Postgres expires after its free period — check current
+# Render terms; alternative free Postgres: Neon/Supabase, paste its URL as
+# DATABASE_URL manually instead of using the database below.
+services:
+  - type: web
+    name: hunza-racing
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: hunza-db
+          property: connectionString
+databases:
+  - name: hunza-db
+    plan: free

@@ -21,7 +21,8 @@ Open `http://localhost:3000`. The client connects back to the same host
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `3000` | HTTP + WebSocket port (hosts like Render/Railway/Fly set this). |
-| `DATA_FILE` | `./data.json` | Accounts/coins/leaderboard persistence. Point it at a persistent disk in production. |
+| `DATABASE_URL` | — | **Production persistence (recommended):** Postgres URL (Render Postgres via `render.yaml`, or Neon/Supabase free). Accounts in `hunza_accounts` table; survives restart/redeploy. |
+| `DATA_FILE` | `./data.json` | Fallback file persistence when `DATABASE_URL` unset. ⚠ Render free filesystem is ephemeral — coins/leaderboard reset on restart/redeploy. Server logs a warning. |
 | `COUNTDOWN_MS` | `3500` | Delay between host `start` and cars moving (matches the client countdown). |
 | `TURN_URLS` | — | Optional voice TURN, comma-separated, e.g. `turn:turn.example.com:3478,turns:turn.example.com:5349`. |
 | `TURN_USERNAME` | — | TURN username. |
@@ -37,11 +38,14 @@ Open `http://localhost:3000`. The client connects back to the same host
   or a VPS with Caddy/nginx). Browsers require `wss://` from an HTTPS page;
   the client already picks `wss://` automatically on HTTPS. Voice
   (WebRTC/`getUserMedia`) also requires a secure context.
-- **Persistent disk for `data.json`:** on hosts with ephemeral filesystems
-  (free tiers especially), coins/leaderboard reset on every redeploy or
-  restart unless `DATA_FILE` is on a mounted volume. Writes are atomic
-  (temp file + rename).
-- No database, no build step. Node ≥ 16, one dependency (`ws`).
+- **Persistence:** set `DATABASE_URL` (Postgres) in production — see
+  `render.yaml` Blueprint (web + database, env wired automatically).
+  Without it the server falls back to `data.json` file + startup warning;
+  on Render free tier that file is wiped on restart/redeploy.
+  Verify after deploy: `GET /health` → `{"ok":true,"store":"postgres"}`.
+- **APK:** WebView wrapper must load the deployed HTTPS URL (not bundled
+  HTML) with `RECORD_AUDIO` permission — see `APK.md`.
+- No build step. Node ≥ 18, dependencies `ws` + `pg`.
 
 ## Voice + TURN cost note
 

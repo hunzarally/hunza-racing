@@ -108,6 +108,41 @@ function saveAccounts(file, accounts) {
     fs.renameSync(tmp, file);
   } catch (e) { console.error('could not save accounts:', e.message); }
 }
+// Persistent store: Postgres when DATABASE_URL is set (Render Postgres /
+// Neon / Supabase), else local data.json file. WARNING: on Render free web
+// service the filesystem is ephemeral — without DATABASE_URL (or a paid
+// persistent disk via DATA_FILE) coins/leaderboard reset on restart/redeploy.
+function createStore(dataFile, databaseUrl) {
+  if (!databaseUrl) {
+    console.warn('[hunza] DATABASE_URL not set: using file ' + dataFile +
+      ' — on Render this is EPHEMERAL and coins/leaderboard will reset on restart/redeploy.');
+    return { kind: 'file', async load() { return loadAccounts(dataFile); },
+      save(accounts) { saveAccounts(dataFile, accounts); }, async close() {} };
+  }
+  const { Pool } = require('pg');
+  const pool = new Pool({ connectionString: databaseUrl,
+    ssl: /localhost|127\.0\.0\.1/.test(databaseUrl) ? false : { rejectUnauthorized: false } });
+  let chain = Promise.resolve();
+  return { kind: 'postgres',
+    async load() {
+      await pool.query('CREATE TABLE IF NOT EXISTS hunza_accounts (token TEXT PRIMARY KEY, data JSONB NOT NULL)');
+      const r = await pool.query('SELECT token, data FROM hunza_accounts');
+      const accounts = {};
+      for (const row of r.rows) accounts[row.token] = row.data;
+      console.log('[hunza] loaded ' + r.rows.length + ' accounts from Postgres');
+      return accounts;
+    },
+    save(accounts) { // serialized upserts; fire-and-forget with error log
+      const entries = Object.entries(accounts);
+      chain = chain.then(async () => {
+        for (const [token, data] of entries)
+          await pool.query('INSERT INTO hunza_accounts(token,data) VALUES($1,$2) ON CONFLICT(token) DO UPDATE SET data=EXCLUDED.data',
+            [token, JSON.stringify(data)]);
+      }).catch(e => console.error('postgres save failed:', e.message));
+      return chain;
+    },
+    async close() { await chain.catch(() => {}); await pool.end(); } };
+}
 const pinHash = (token, pin) => crypto.createHash('sha256').update(token + ':' + pin).digest('hex');
 function leaderboardOf(accounts) {
   return Object.values(accounts)
@@ -148,7 +183,8 @@ function start(options = {}) {
   const dataFile = options.dataFile || process.env.DATA_FILE || path.join(__dirname, 'data.json');
   const countdownMs = options.countdownMs != null ? options.countdownMs
     : (parseInt(process.env.COUNTDOWN_MS, 10) || 3500);
-  const accounts = loadAccounts(dataFile);
+  const store = createStore(dataFile, options.databaseUrl != null ? options.databaseUrl : process.env.DATABASE_URL);
+  const accounts = {}; // filled by store.load() before listen (below)
   // Optional TURN for voice NAT traversal. Credentials come only from the
   // server environment, are handed to friend-room joiners in `joined`, and
   // are never logged. Without TURN, voice still works when a direct/STUN
@@ -161,14 +197,34 @@ function start(options = {}) {
     credential: process.env.TURN_CREDENTIAL || '',
   } : null;
   const rooms = new Map();
-  const save = () => saveAccounts(dataFile, accounts);
+  const save = () => store.save(accounts);
 
   const server = http.createServer((req, res) => {
     let pathname = '/';
     try { pathname = new URL(req.url, 'http://x').pathname; } catch { /* keep / */ }
     if (pathname === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+      return res.end(JSON.stringify({ ok: true, rooms: rooms.size, store: store.kind }));
+    }
+    if (pathname === '/car.glb' || pathname === '/models/car.glb') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain' });
+        return res.end('Method not allowed');
+      }
+      const glbPath = path.join(__dirname, 'public', 'car.glb');
+      return fs.stat(glbPath, (err, st) => {
+        if (err) { res.writeHead(500, { 'Content-Type': 'text/plain' }); return res.end('car.glb missing'); }
+        res.writeHead(200, {
+          'Content-Type': 'model/gltf-binary',
+          'Content-Length': st.size,
+          'Cache-Control': 'public, max-age=86400',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        if (req.method === 'HEAD') return res.end();
+        const gs = fs.createReadStream(glbPath);
+        gs.on('error', () => res.end());
+        return gs.pipe(res);
+      });
     }
     if (pathname !== '/' && pathname !== '/index.html') {
       res.writeHead(404, { 'Content-Type': 'text/plain' });
@@ -290,6 +346,7 @@ function start(options = {}) {
     const seat = room.seats[car.slot];
     const human = seat && seat.ws && seat.ws.readyState === 1 && !car.finished;
     let steer, max = 48, acc = 20;
+    const me = human ? car.input : null;
     if (human) {
       const inp = car.input;
       steer = (inp.left ? 1 : 0) - (inp.right ? 1 : 0);
@@ -310,17 +367,20 @@ function start(options = {}) {
     let [k, d] = near(car.x, car.z);
     if (d > 8) max *= 0.55;                    // off track
     max *= 1 - car.damage * 0.001;             // damage costs up to 10% top speed
-    car.v += car.v > max ? -30 * dt : acc * dt;
-    car.v = Math.max(0, car.v);
-    car.a += steer * dt * 1.8 * Math.min(1, car.v / 15);
-    car.x += Math.sin(car.a) * car.v * dt;
+    const rev=me&&me.brake&&!me.gas&&car.v<=.5;
+ if(rev)car.v=Math.max(-14,car.v-16*dt);else if(car.v<0)car.v=Math.min(0,car.v+(me&&me.gas?40:14)*dt);
+ else{car.v+=car.v>max?-30*dt:acc*dt;car.v=Math.max(0,car.v)}
+ car.st=(car.st||0)+(steer-(car.st||0))*Math.min(1,dt*7);
+ const grip=room.weather==='snow'?.72:room.weather==='rain'?.85:1;car.a+=car.st*dt*2.1/(1+Math.abs(car.v)/70)*Math.max(-1,Math.min(1,car.v/12))*grip;
+ if(me&&!steer&&car.v>6){const p=T[k],n=T[(k+4)%N],e=Math.atan2(Math.sin(Math.atan2(n.x-p.x,n.z-p.z)-car.a),Math.cos(Math.atan2(n.x-p.x,n.z-p.z)-car.a));if(Math.abs(e)<.7)car.a+=e*Math.min(1,dt*1.6)}
+ car.x += Math.sin(car.a) * car.v * dt;
     car.z += Math.cos(car.a) * car.v * dt;
     [k, d] = near(car.x, car.z);
     if (d > 12) {                              // track edge / barrier
       car.x = T[k].x + (car.x - T[k].x) * 12 / d;
       car.z = T[k].z + (car.z - T[k].z) * 12 / d;
       if (car.v > 15 && now - car.lastDamageAt > 500) {
-        car.damage = Math.min(100, car.damage + car.v * 0.01);
+        car.damage = Math.min(100, car.damage + car.v * 0.003);
         car.lastDamageAt = now;
       }
       car.v *= 0.96;
@@ -332,7 +392,7 @@ function start(options = {}) {
         car.x += dx / l * (2.6 - l) * 0.5;
         car.z += dz / l * (2.6 - l) * 0.5;
         if (car.v > 12 && now - car.lastDamageAt > 500) {
-          car.damage = Math.min(100, car.damage + 0.2);
+          car.damage = Math.min(100, car.damage + 0.05);
           car.lastDamageAt = now;
         }
         car.v *= 0.99;
@@ -607,13 +667,15 @@ function start(options = {}) {
     });
   });
 
-  server.listen(port, options.host, () => {
-    const addr = server.address();
-    console.log('Hunza Rally on http://localhost:' + (addr && addr.port));
-  });
+  store.load().then(loaded => Object.assign(accounts, loaded))
+    .catch(e => console.error('account load failed, starting empty:', e.message))
+    .finally(() => server.listen(port, options.host, () => {
+      const addr = server.address();
+      console.log('Hunza Rally on http://localhost:' + (addr && addr.port) + ' store=' + store.kind);
+    }));
 
   return {
-    server, wss, rooms, accounts, dataFile,
+    server, wss, rooms, accounts, dataFile, store,
     close(cb) {
       clearInterval(ticker);
       rooms.forEach(room => room.seats.forEach(s => { if (s && s.holdTimer) clearTimeout(s.holdTimer); }));

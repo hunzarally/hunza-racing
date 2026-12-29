@@ -230,9 +230,7 @@ const PAGE = require('fs').readFileSync(FILES[0], 'utf8').replace(/__VER__/g, VE
           'X-Content-Type-Options': 'nosniff',
         });
         if (req.method === 'HEAD') return res.end();
-        const gs = fs.createReadStream(glbPath);
-        gs.on('error', () => res.end());
-        return gs.pipe(res);
+        fs.createReadStream(glbPath).on('error', () => res.destroy()).pipe(res);
       });
     }
     if (pathname !== '/' && pathname !== '/index.html') {
@@ -352,13 +350,13 @@ const PAGE = require('fs').readFileSync(FILES[0], 'utf8').replace(/__VER__/g, VE
   function stepCar(room, car, dt, now) {
     const seat = room.seats[car.slot];
     const human = seat && seat.ws && seat.ws.readyState === 1 && !car.finished;
-    let steer, max = 48, acc = 20;
+    let steer, max = 32, acc = 14;
     const me = human ? car.input : null;
     if (human) {
       const inp = car.input;
       steer = (inp.left ? 1 : 0) - (inp.right ? 1 : 0);
       if (!inp.gas) acc = -10;
-      if (inp.nitro && car.nitro > 0) { max = 66; acc = 34; car.nitro = Math.max(0, car.nitro - 30 * dt); }
+      if (inp.nitro && car.nitro > 0) { max = 40; acc = 20; car.nitro = Math.max(0, car.nitro - 30 * dt); }
       else car.nitro = Math.min(100, car.nitro + 6 * dt);
       if (inp.brake) acc = -45;
     } else {
@@ -368,7 +366,7 @@ const PAGE = require('fs').readFileSync(FILES[0], 'utf8').replace(/__VER__/g, VE
       let e = Math.atan2(q.x - car.x, q.z - car.z) - car.a;
       e = Math.atan2(Math.sin(e), Math.cos(e));
       steer = clamp(e * 3, -1, 1);
-      max = (car.finished ? 18 : 42 + car.slot * 1.3) - Math.abs(e) * 12;
+      max = (car.finished ? 18 : 29 + car.slot * 0.8) - Math.abs(e) * 12;
       car.nitro = Math.min(100, car.nitro + 6 * dt);
     }
     let [k, d] = near(car.x, car.z);
@@ -383,9 +381,10 @@ const PAGE = require('fs').readFileSync(FILES[0], 'utf8').replace(/__VER__/g, VE
  car.x += Math.sin(car.a) * car.v * dt;
     car.z += Math.cos(car.a) * car.v * dt;
     [k, d] = near(car.x, car.z);
-    if (d > 12) {                              // track edge / barrier
-      car.x = T[k].x + (car.x - T[k].x) * 12 / d;
-      car.z = T[k].z + (car.z - T[k].z) * 12 / d;
+    if(d>7){const p=T[k],n=T[(k+4)%N],h=Math.atan2(n.x-p.x,n.z-p.z),e=Math.atan2(Math.sin(h-car.a),Math.cos(h-car.a));if(Math.abs(e)<2.2)car.a+=e*Math.min(1,dt*6)}
+    if (d > 7) {                              // track edge / barrier
+      car.x = T[k].x + (car.x - T[k].x) * 7 / d;
+      car.z = T[k].z + (car.z - T[k].z) * 7 / d;
       if (car.v > 15 && now - car.lastDamageAt > 500) {
         car.damage = Math.min(100, car.damage + car.v * 0.003);
         car.lastDamageAt = now;

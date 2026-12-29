@@ -199,12 +199,21 @@ function start(options = {}) {
   const rooms = new Map();
   const save = () => store.save(accounts);
 
+// New version id on every deploy that changes the game, so open apps update themselves.
+const FILES = ['index.html', 'car.glb'].map((f) => require('path').join(__dirname, 'public', f));
+const VER = FILES.reduce((h, f) => h.update(require('fs').readFileSync(f)), require('crypto').createHash('sha1')).digest('hex').slice(0, 10);
+const PAGE = require('fs').readFileSync(FILES[0], 'utf8').replace(/__VER__/g, VER);
+
   const server = http.createServer((req, res) => {
     let pathname = '/';
     try { pathname = new URL(req.url, 'http://x').pathname; } catch { /* keep / */ }
     if (pathname === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, rooms: rooms.size, store: store.kind }));
+    }
+    if (pathname === '/version') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ v: VER }));
     }
     if (pathname === '/car.glb' || pathname === '/models/car.glb') {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -236,13 +245,11 @@ function start(options = {}) {
     }
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
     });
     if (req.method === 'HEAD') return res.end();
-    const stream = fs.createReadStream(path.join(__dirname, 'public', 'index.html'));
-    stream.on('error', () => { if (!res.headersSent) res.writeHead(500); res.end('index.html missing'); });
-    stream.pipe(res);
+    res.end(PAGE);
   });
 
   const wss = new WebSocketServer({ server, maxPayload: 65536 }); // room for voice SDP

@@ -216,19 +216,11 @@ const PAGE = require('fs').readFileSync(FILES[0], 'utf8').replace(/__VER__/g, VE
       return res.end(JSON.stringify({ v: VER }));
     }
     if (pathname === '/car.glb' || pathname === '/models/car.glb') {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.writeHead(405, { 'Content-Type': 'text/plain' });
-        return res.end('Method not allowed');
-      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405,{'Content-Type':'text/plain'}); return res.end('Method not allowed'); }
       const glbPath = path.join(__dirname, 'public', 'car.glb');
       return fs.stat(glbPath, (err, st) => {
-        if (err) { res.writeHead(500, { 'Content-Type': 'text/plain' }); return res.end('car.glb missing'); }
-        res.writeHead(200, {
-          'Content-Type': 'model/gltf-binary',
-          'Content-Length': st.size,
-          'Cache-Control': 'public, max-age=86400',
-          'X-Content-Type-Options': 'nosniff',
-        });
+        if (err) { res.writeHead(500,{'Content-Type':'text/plain'}); return res.end('car.glb missing'); }
+        res.writeHead(200, {'Content-Type':'model/gltf-binary','Content-Length':st.size,'Cache-Control':'public, max-age=86400','X-Content-Type-Options':'nosniff'});
         if (req.method === 'HEAD') return res.end();
         fs.createReadStream(glbPath).on('error', () => res.destroy()).pipe(res);
       });
@@ -372,14 +364,15 @@ const PAGE = require('fs').readFileSync(FILES[0], 'utf8').replace(/__VER__/g, VE
     let [k, d] = near(car.x, car.z);
     if (d > 8) max *= 0.55;                    // off track
     max *= 1 - car.damage * 0.001;             // damage costs up to 10% top speed
-    const rev=me&&me.brake&&!me.gas&&car.v<=.5;
+    const slide=me&&steer&&car.v>12&&(me.drift||me.brake);if(slide)acc=me.gas?5:-9;
+ car.sl=(car.sl||0)+((slide?steer*.5:0)-(car.sl||0))*Math.min(1,dt*(slide?4:3));
+ const rev=me&&me.brake&&!me.gas&&car.v<=.5;
  if(rev)car.v=Math.max(-14,car.v-16*dt);else if(car.v<0)car.v=Math.min(0,car.v+(me&&me.gas?40:14)*dt);
  else{car.v+=car.v>max?-30*dt:acc*dt;car.v=Math.max(0,car.v)}
  car.st=(car.st||0)+(steer-(car.st||0))*Math.min(1,dt*7);
- const grip=room.weather==='snow'?.72:room.weather==='rain'?.85:1;car.a+=car.st*dt*2.1/(1+Math.abs(car.v)/70)*Math.max(-1,Math.min(1,car.v/12))*grip;
+ const grip=room.weather==='snow'?.72:room.weather==='rain'?.85:1;car.a+=car.st*dt*2.1/(1+Math.abs(car.v)/70)*Math.max(-1,Math.min(1,car.v/12))*grip*(slide?1.45:1);
  if(me&&!steer&&car.v>6){const p=T[k],n=T[(k+4)%N],e=Math.atan2(Math.sin(Math.atan2(n.x-p.x,n.z-p.z)-car.a),Math.cos(Math.atan2(n.x-p.x,n.z-p.z)-car.a));if(Math.abs(e)<.7)car.a+=e*Math.min(1,dt*1.6)}
- car.x += Math.sin(car.a) * car.v * dt;
-    car.z += Math.cos(car.a) * car.v * dt;
+ car.x+=Math.sin(car.a-car.sl)*car.v*dt;car.z+=Math.cos(car.a-car.sl)*car.v*dt;
     [k, d] = near(car.x, car.z);
     if(d>7){const p=T[k],n=T[(k+4)%N],h=Math.atan2(n.x-p.x,n.z-p.z),e=Math.atan2(Math.sin(h-car.a),Math.cos(h-car.a));if(Math.abs(e)<2.2)car.a+=e*Math.min(1,dt*6)}
     if (d > 7) {                              // track edge / barrier
@@ -631,7 +624,7 @@ const PAGE = require('fs').readFileSync(FILES[0], 'utf8').replace(/__VER__/g, VE
           const src = (m.input && typeof m.input === 'object') ? m.input : m;
           room.cars[ws.slot].input = {
             gas: !!src.gas, brake: !!src.brake, left: !!src.left,
-            right: !!src.right, nitro: !!src.nitro,
+            right: !!src.right, nitro: !!src.nitro, drift: !!src.drift,
           };
           break;
         }
